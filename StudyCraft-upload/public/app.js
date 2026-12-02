@@ -1361,7 +1361,7 @@
           ? input('Username', { name: 'ident', required: true, autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', placeholder: up ? 'e.g. maya_b (no real name needed)' : '' })
           : input('Email', { name: 'ident', type: 'email', required: true, autocomplete: 'email' }),
         input('Password', { name: 'password', type: 'password', required: true, minlength: up ? '8' : null, autocomplete: up ? 'new-password' : 'current-password', placeholder: up ? 'At least 8 characters' : '' }),
-        up && me.inviteRequired ? input('Invite code', { name: 'code', required: true, autocapitalize: 'characters', placeholder: 'From your teacher or whoever invited you' }) : null,
+        up && me.inviteRequired ? input('Invite code', { name: 'code', autocapitalize: 'characters', placeholder: 'From your teacher or whoever invited you' }) : null,
         submitBtn(up ? 'Create my account' : 'Sign in'));
       card.append(h('h1', { text: up ? 'Create your account' : 'Welcome back' }),
         h('p', { class: 'lead', text: up ? 'Make study websites from your notes with AI.' : 'Sign in to keep building your study sites.' }),
@@ -1470,22 +1470,38 @@
   }
 
   // ---------------------------------------------------------------- admin
+  let adminSort = 'new';
+  let adminSearch = '';
+  const adminOpen = new Set();
+
   async function showAdmin() {
     ['#home', '#workspace', '#gate'].forEach((s) => { $(s).hidden = true; });
     $('#admin').hidden = false;
     document.title = 'Admin · StudyCraft';
     const main = $('#adminMain');
-    main.textContent = '';
-    main.append(h('div', { class: 'a-card' }, h('div', { class: 'spinner' })));
+    if (!main.firstChild) main.append(h('div', { class: 'a-card' }, h('div', { class: 'spinner' })));
     let d;
     try { d = await api('GET', '/api/admin/overview'); } catch (e) { main.textContent = ''; main.append(h('div', { class: 'a-card', text: e.message })); return; }
+    const scroll = window.scrollY;
     main.textContent = '';
     const fmt = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '–');
-    main.append(h('div', { class: 'admin-stats' },
-      stat(d.users.length, 'people'), stat(d.todayTotal + ' / ' + d.totalLimit, 'AI messages today (everyone)'),
-      stat(d.dailyLimit, 'AI messages per person per day'), stat(d.inviteRequired ? 'On' : 'Off', 'Invite code needed to join')));
+    const ago2 = (iso) => (iso ? ago(new Date(iso).getTime()) : 'never');
+    const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 
-    // invites
+    // ---- summary cards
+    const todayPct = d.totalLimit ? Math.min(100, Math.round(d.todayTotal / d.totalLimit * 100)) : 0;
+    main.append(h('div', { class: 'admin-stats' },
+      stat('👥', d.users.length, 'people', d.newThisWeek ? '+' + d.newThisWeek + ' joined this week' : 'nobody new this week'),
+      stat('🟢', d.activeToday, 'used the AI today', d.activeWeek + ' this week'),
+      stat('✦', d.todayTotal, 'AI messages today', 'of ' + d.totalLimit + ' allowed for everyone', todayPct),
+      stat('📅', d.weekTotal, 'AI messages this week', d.allTimeTotal + ' all time'),
+      stat('📚', d.totals.sites, plural(d.totals.sites, 'study site').replace(/^\d+ /, ''), d.totals.words + ' words · ' + d.totals.questions + ' questions'),
+      stat('🎟️', d.invites.reduce((n, i) => n + i.uses_left, 0), 'invite uses left', d.inviteRequired ? 'invite code needed to join' : 'anyone can join')));
+
+    // ---- chart + AI status
+    main.append(h('div', { class: 'admin-split' }, usageChart(d.daily, d.dailyLimit), aiStatus(d.ai || {})));
+
+    // ---- invites
     const form = h('form', { class: 'invite-form', onsubmit: async (e) => {
       e.preventDefault();
       const fd = new FormData(form);
@@ -1498,10 +1514,11 @@
       h('button', { class: 'btn primary', type: 'submit', text: '+ Create code' }));
     main.append(h('section', { class: 'a-card' }, h('h2', { text: '🎟️ Invite codes' }),
       d.invites.length ? h('div', { class: 'table-scroll' }, h('table', { class: 'a-table' },
-        h('thead', null, h('tr', null, h('th', { text: 'Code' }), h('th', { text: 'Uses left' }), h('th', { text: 'Note' }), h('th', { text: 'Made' }), h('th'))),
+        h('thead', null, h('tr', null, ['Code', 'Joined with it', 'Uses left', 'Note', 'Made', ''].map((t) => h('th', { text: t })))),
         h('tbody', null, d.invites.map((i) => h('tr', null,
           h('td', null, h('span', { class: 'code', text: i.code })),
-          h('td', null, h('span', { class: 'tag ' + (i.uses_left > 0 ? 'good' : 'bad'), text: String(i.uses_left) })),
+          h('td', { text: i.joined ? plural(i.joined, 'person').replace('persons', 'people') : '–' }),
+          h('td', null, h('span', { class: 'tag ' + (i.uses_left > 0 ? 'good' : 'bad'), text: i.uses_left > 0 ? String(i.uses_left) : 'Used up' })),
           h('td', { text: i.note || '' }), h('td', { text: fmt(i.created_at) }),
           h('td', null, h('div', { class: 'acts' },
             h('button', { class: 'btn small', type: 'button', text: 'Copy', onclick: () => { navigator.clipboard.writeText(i.code).then(() => toast('Copied ' + i.code)).catch(() => toast(i.code)); } }),
@@ -1513,35 +1530,133 @@
         : h('p', { class: 'muted', text: 'No invite codes yet.' }),
       form));
 
-    // people
+    // ---- people
     const act = async (u, action, extra) => {
       try { await api('POST', '/api/admin/users/' + u.id, Object.assign({ action }, extra || {})); toast('Done.'); showAdmin(); }
       catch (e) { toast(e.message, true); }
     };
-    main.append(h('section', { class: 'a-card' }, h('h2', { text: '👥 People' }),
-      d.users.length ? h('div', { class: 'table-scroll' }, h('table', { class: 'a-table' },
-        h('thead', null, h('tr', null, ['Name', 'Sign-in', 'AI today', 'Sites', 'Joined', 'Last seen', 'Status', ''].map((t) => h('th', { text: t })))),
-        h('tbody', null, d.users.map((u) => h('tr', null,
-          h('td', null, h('strong', { text: u.name }), u.email && u.email !== u.name ? h('div', { class: 'muted', style: 'font-size:.78rem', text: u.email }) : null),
+    const tbody = h('tbody');
+    const drawPeople = () => {
+      tbody.textContent = '';
+      const q = adminSearch.trim().toLowerCase();
+      let list = d.users.filter((u) => !q || (u.name + ' ' + u.email + ' ' + u.code).toLowerCase().includes(q));
+      const by = { new: (a, b) => (b.created > a.created ? 1 : -1), active: (a, b) => b.week - a.week || b.allTime - a.allTime,
+        sites: (a, b) => b.projects - a.projects, name: (a, b) => a.name.localeCompare(b.name), seen: (a, b) => ((b.lastSeen || '') > (a.lastSeen || '') ? 1 : -1) };
+      list = list.slice().sort(by[adminSort]);
+      if (!list.length) tbody.append(h('tr', null, h('td', { colspan: '10', class: 'muted', text: q ? 'Nobody matches "' + adminSearch + '".' : 'Nobody has joined yet.' })));
+      list.forEach((u) => {
+        const open = adminOpen.has(u.id);
+        const toggle = () => { if (open) adminOpen.delete(u.id); else adminOpen.add(u.id); drawPeople(); };
+        tbody.append(h('tr', { class: 'person' + (open ? ' open' : '') },
+          h('td', null, h('button', { class: 'expand', type: 'button', 'aria-expanded': open ? 'true' : 'false', 'aria-label': 'Show details for ' + u.name, text: open ? '▾' : '▸', onclick: toggle })),
+          h('td', null, h('strong', { text: u.name }), u.email && u.email !== u.name ? h('div', { class: 'sub', text: u.email }) : null),
           h('td', { text: { username: 'Username', email: 'Email', google: 'Google' }[u.kind] }),
-          h('td', { text: u.admin ? '∞' : u.today + ' / ' + d.dailyLimit }),
-          h('td', { text: String(u.projects) }),
-          h('td', { text: fmt(u.created) }), h('td', { text: fmt(u.lastSeen) }),
+          h('td', null, u.code ? h('span', { class: 'code small', text: u.code }) : h('span', { class: 'muted', text: '–' })),
+          h('td', { class: 'num' }, u.admin ? '∞' : h('span', null, String(u.today), h('span', { class: 'muted', text: ' / ' + d.dailyLimit }))),
+          h('td', { class: 'num', text: String(u.week) }),
+          h('td', { class: 'num', text: String(u.allTime) }),
+          h('td', { class: 'num', text: String(u.projects) }),
+          h('td', { text: ago2(u.lastSeen), title: u.lastSeen ? new Date(u.lastSeen).toLocaleString() : '' }),
           h('td', null, u.admin ? h('span', { class: 'tag good', text: 'Admin' }) : u.disabled ? h('span', { class: 'tag bad', text: 'Paused' }) :
-            !u.approved ? h('span', { class: 'tag warn', text: 'Needs code' }) : h('span', { class: 'tag', text: 'Active' })),
-          h('td', null, u.admin ? null : h('div', { class: 'acts' },
-            !u.approved ? h('button', { class: 'btn small', type: 'button', text: 'Let in', onclick: () => act(u, 'approve') }) : null,
-            u.kind !== 'google' ? h('button', { class: 'btn small', type: 'button', text: 'Reset password', onclick: () => {
-              const pw = prompt('New password for ' + u.name + ' (at least 8 characters). Tell them what it is.');
-              if (pw) act(u, 'password', { password: pw });
-            } }) : null,
-            h('button', { class: 'btn small ' + (u.disabled ? '' : 'danger'), type: 'button', text: u.disabled ? 'Unpause' : 'Pause', onclick: () => {
-              if (!u.disabled && !confirm('Pause ' + u.name + '? They won\'t be able to use StudyCraft until you unpause them.')) return;
-              act(u, u.disabled ? 'enable' : 'disable');
-            } }))))))))
-        : h('p', { class: 'muted', text: 'Nobody has joined yet.' })));
+            !u.approved ? h('span', { class: 'tag warn', text: 'Needs code' }) : h('span', { class: 'tag', text: 'Active' }))));
+        if (open) {
+          tbody.append(h('tr', { class: 'person-detail' }, h('td', { colspan: '10' }, h('div', { class: 'detail' },
+            h('div', { class: 'facts' },
+              fact('Joined', u.created ? new Date(u.created).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : '–'),
+              fact('Last signed in', u.lastSeen ? new Date(u.lastSeen).toLocaleString() : 'never'),
+              fact('Last used the AI', u.lastAi ? new Date(u.lastAi).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) : 'never'),
+              fact('Days they used the AI', String(u.daysActive)),
+              fact('AI messages', u.admin ? 'no limit (admin)' : u.today + ' today · ' + u.week + ' this week · ' + u.allTime + ' all time')),
+            h('div', { class: 'their-sites' }, h('h3', { text: u.projects ? 'Their study sites (' + u.projects + ')' : 'No study sites yet' }),
+              u.sites.map((s) => h('div', { class: 'site-row' }, h('span', { class: 'site-ico', text: s.icon }),
+                h('div', null, h('strong', { text: s.title }),
+                  h('div', { class: 'sub', text: [[s.subject, s.topic].filter(Boolean).join(' · '),
+                    [s.counts.vocab && s.counts.vocab + ' words', s.counts.questions && s.counts.questions + ' questions'].filter(Boolean).join(', '),
+                    'edited ' + ago2(s.updated)].filter(Boolean).join(' — ') }))))),
+            u.admin ? null : h('div', { class: 'acts left' },
+              !u.approved ? h('button', { class: 'btn small', type: 'button', text: 'Let in without a code', onclick: () => act(u, 'approve') }) : null,
+              u.kind !== 'google' ? h('button', { class: 'btn small', type: 'button', text: '🔑 Reset password', onclick: () => {
+                const pw = prompt('New password for ' + u.name + ' (at least 8 characters). Tell them what it is. Their other sign-ins will end.');
+                if (pw) act(u, 'password', { password: pw });
+              } }) : null,
+              h('button', { class: 'btn small ' + (u.disabled ? '' : 'danger'), type: 'button', text: u.disabled ? 'Unpause' : 'Pause account', onclick: () => {
+                if (!u.disabled && !confirm('Pause ' + u.name + '? They won\'t be able to use StudyCraft until you unpause them.')) return;
+                act(u, u.disabled ? 'enable' : 'disable');
+              } }))))));
+        }
+      });
+    };
+    const search = h('input', { type: 'search', class: 'input', placeholder: 'Search people or codes…', value: adminSearch, 'aria-label': 'Search people' });
+    search.addEventListener('input', () => { adminSearch = search.value; drawPeople(); });
+    const sortSel = h('select', { class: 'input', 'aria-label': 'Sort people' },
+      [['new', 'Newest first'], ['active', 'Most active this week'], ['seen', 'Recently signed in'], ['sites', 'Most study sites'], ['name', 'Name A–Z']]
+        .map(([v, t]) => h('option', { value: v, text: t, selected: adminSort === v })));
+    sortSel.addEventListener('change', () => { adminSort = sortSel.value; drawPeople(); });
+    main.append(h('section', { class: 'a-card' },
+      h('div', { class: 'card-head' }, h('h2', { text: '👥 People (' + d.users.length + ')' }), h('div', { class: 'tools' }, search, sortSel)),
+      h('div', { class: 'table-scroll' }, h('table', { class: 'a-table people' },
+        h('thead', null, h('tr', null, ['', 'Name', 'Sign-in', 'Joined with', 'AI today', '7 days', 'All time', 'Sites', 'Last seen', 'Status']
+          .map((t, i) => h('th', { class: i >= 4 && i <= 7 ? 'num' : null, text: t })))),
+        tbody)),
+      h('p', { class: 'hint-text', text: 'Click ▸ to see someone\'s study sites and manage their account. Day totals reset at midnight UTC.' })));
+    drawPeople();
+    window.scrollTo(0, scroll);
 
-    function stat(v, l) { return h('div', { class: 'a-card a-stat' }, h('div', { class: 'v', text: String(v) }), h('div', { class: 'l', text: l })); }
+    function stat(ico, v, l, sub, pct) {
+      return h('div', { class: 'a-card a-stat' }, h('div', { class: 'top' }, h('span', { class: 'ico', text: ico }), h('span', { class: 'v', text: String(v) })),
+        h('div', { class: 'l', text: l }), pct != null ? h('div', { class: 'meter' }, h('span', { style: 'width:' + pct + '%' })) : null,
+        sub ? h('div', { class: 'sub', text: sub }) : null);
+    }
+    function fact(k, v) { return h('div', { class: 'fact' }, h('span', { text: k }), h('strong', { text: v })); }
+  }
+
+  /** 14-day bar chart of AI messages (single series, so no legend; hover shows each day). */
+  function usageChart(days, perPerson) {
+    const max = Math.max(1, ...days.map((x) => x.count));
+    const top = Math.max(4, Math.ceil(max / 4) * 4);
+    const tip = h('div', { class: 'chart-tip', role: 'status' });
+    tip.hidden = true;
+    const label = (iso, long) => new Date(iso + 'T12:00:00').toLocaleDateString(undefined, long ? { weekday: 'long', day: 'numeric', month: 'long' } : { day: 'numeric', month: 'short' });
+    const bars = h('div', { class: 'bars' }, days.map((x, i) => {
+      const col = h('div', { class: 'bar-col' + (i === days.length - 1 ? ' today' : ''), tabindex: '0', 'aria-label': label(x.day, true) + ': ' + x.count + ' AI messages' },
+        h('div', { class: 'cbar', style: 'height:' + (x.count ? Math.max(2, x.count / top * 100) : 0) + '%' }));
+      const show = () => {
+        tip.textContent = '';
+        tip.append(h('strong', { text: String(x.count) }), ' AI message' + (x.count === 1 ? '' : 's'), h('span', { text: label(x.day, true) }));
+        tip.hidden = false;
+        const box = col.getBoundingClientRect(), parent = bars.getBoundingClientRect();
+        tip.style.left = Math.min(parent.width - 150, Math.max(0, box.left - parent.left + box.width / 2 - 75)) + 'px';
+      };
+      col.addEventListener('mouseenter', show); col.addEventListener('focus', show);
+      col.addEventListener('mouseleave', () => { tip.hidden = true; }); col.addEventListener('blur', () => { tip.hidden = true; });
+      return col;
+    }));
+    const total = days.reduce((n, x) => n + x.count, 0);
+    return h('section', { class: 'a-card chart-card' },
+      h('div', { class: 'card-head' }, h('h2', { text: '📈 AI messages per day' }), h('span', { class: 'muted', text: 'last 14 days · ' + total + ' total' })),
+      h('div', { class: 'chart', role: 'img', 'aria-label': 'AI messages per day for the last 14 days: ' + days.map((x) => label(x.day) + ' ' + x.count).join(', ') },
+        h('div', { class: 'gridlines' }, [top, top / 2, 0].map((v) => h('div', { class: 'gl' }, h('span', { text: String(v) })))),
+        bars, tip),
+      h('div', { class: 'x-labels' }, days.map((x, i) => h('span', { text: i % 2 === (days.length - 1) % 2 ? (i === days.length - 1 ? 'Today' : label(x.day)) : '' }))));
+  }
+
+  function aiStatus(ai) {
+    const card = h('section', { class: 'a-card ai-card' }, h('h2', { text: '🤖 AI status' }));
+    if (!ai.ok) { card.append(h('p', { class: 'muted', text: ai.message || 'Unknown.' })); return card; }
+    const resting = {};
+    (ai.resting || []).forEach((r) => { resting[r.model] = r; });
+    card.append(h('p', { class: 'ai-now' }, 'Using ', h('strong', { text: ai.model })));
+    if (ai.chain && ai.chain.length > 1) {
+      card.append(h('div', { class: 'sub', text: 'If a model is busy or out of free requests, StudyCraft moves down this list:' }));
+      card.append(h('ol', { class: 'chain' }, ai.chain.map((m) => {
+        const r = resting[m];
+        return h('li', null, h('span', { class: 'dot ' + (r ? (r.why === 'busy' ? 'warn' : 'bad') : 'good'), 'aria-hidden': 'true' }), h('span', { class: 'm', text: m }),
+          h('span', { class: 'why', text: r ? (r.why === 'busy' ? 'busy · retry in ' + r.minutes + ' min' : r.why + (r.minutes < 600 ? ' · back in ' + (r.minutes >= 60 ? Math.round(r.minutes / 60) + ' h' : r.minutes + ' min') : '')) : 'ready' }));
+      })));
+    }
+    card.append(h('p', { class: 'sub', text: 'Server awake since ' + new Date(ai.since).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) +
+      '. On the free plan it sleeps after 15 quiet minutes, which also resets this list.' }));
+    return card;
   }
 
   // =====================================================================
