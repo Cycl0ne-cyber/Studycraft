@@ -209,6 +209,7 @@ def pick_model(env, key, wanted=""):
 
 
 _unavailable = {}  # model -> time it can be tried again (busy or out of free requests)
+_unavailable_why = {}  # model -> "busy" | "out of free requests" | "not available"
 
 
 def model_chain(key, first):
@@ -250,14 +251,17 @@ def with_retries(chain, fn, on_status=lambda msg: None):
                     quota_waits.append(wait)
                     reason = "out of free requests for now"
                     _unavailable[model] = time.time() + wait
+                    _unavailable_why[model] = "out of free requests"
                     break
                 if e.code == 404 or (e.code == 400 and "model" in str(e).lower() and "available" in str(e).lower()):
                     _unavailable[model] = time.time() + 86400  # retired / not offered to this key
+                    _unavailable_why[model] = "not available to this key"
                     reason = "not available to your key"
                     break
                 if not e.busy:
                     raise
                 _unavailable[model] = time.time() + 600
+                _unavailable_why[model] = "busy"
                 if mi == 0 and tries == 0:
                     tries += 1
                     on_status("Gemini is busy. Trying again in 3 seconds…")
@@ -480,6 +484,7 @@ class LocalStore:
         raise CloudError("Not found.", 404)
 
 
+STARTED = int(time.time() * 1000)
 SETTINGS = load_env()
 CLOUD = None
 if SETTINGS.get("SUPABASE_URL") and SETTINGS.get("SUPABASE_ANON_KEY") and SETTINGS.get("SUPABASE_SERVICE_KEY"):
@@ -690,6 +695,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": str(e)}, e.status)
             except Exception:  # noqa
                 pass
+        except (BrokenPipeError, ConnectionResetError, ClientGone):
+            pass
+        except Exception as e:  # noqa - never leave the browser hanging
+            sys.stderr.write("  ! unexpected error: %r\n" % e)
+            try:
+                self.send_json({"error": "Something went wrong on the server. Please try again."}, 500)
+            except Exception:  # noqa
+                pass
 
     # ---- GET ----
     def do_GET(self):
@@ -716,7 +729,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/projects":
                 return self.send_json({"projects": STORE.list(user)})
             if path == "/api/admin/overview":
-                return self.send_json(CLOUD.overview() if CLOUD else {"users": [], "invites": []})
+                data = CLOUD.overview() if CLOUD else {"users": [], "invites": []}
+                data["ai"] = self.ai_overview()
+                return self.send_json(data)
             m = re.match(r"^/api/projects/([a-z0-9]+)$", path)
             if m:
                 return self.send_json(STORE.get(user, m.group(1)))
@@ -732,6 +747,23 @@ class Handler(BaseHTTPRequestHandler):
         if not full.startswith(os.path.realpath(base) + os.sep) or not os.path.isfile(full):
             return self.send_error(404)
         self.send_file(full)
+
+    def ai_overview(self):
+        env = load_env()
+        key = env.get("GEMINI_API_KEY", "")
+        if MOCK:
+            return {"ok": True, "model": "pretend-ai", "resting": [], "since": STARTED}
+        if not key:
+            return {"ok": False, "message": "No Gemini key set on the server."}
+        model = pick_model(env, key)
+        now = time.time()
+        resting = [{"model": m, "why": _unavailable_why.get(m, "busy"), "minutes": max(1, round((t - now) / 60))}
+                   for m, t in sorted(_unavailable.items()) if t > now]
+        try:
+            chain = model_chain(key, model)
+        except AIError:
+            chain = [model]
+        return {"ok": True, "model": model, "chain": chain, "resting": resting, "since": STARTED}
 
     def me(self):
         if not CLOUD:

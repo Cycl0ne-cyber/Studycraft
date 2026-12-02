@@ -149,6 +149,18 @@ def utc_now():
     return datetime.now(timezone.utc)
 
 
+def ts_ms(value):
+    """Supabase timestamp -> milliseconds. Copes with any number of decimals (older Pythons can't)."""
+    try:
+        v = str(value).replace("Z", "+00:00").replace(" ", "T")
+        m = re.match(r"^(.*T\d\d:\d\d:\d\d)(\.\d+)?(.*)$", v)
+        if m:
+            v = m.group(1) + ("." + (m.group(2) or ".0")[1:].ljust(6, "0")[:6]) + (m.group(3) or "+00:00")
+        return int(datetime.fromisoformat(v).timestamp() * 1000)
+    except (ValueError, TypeError):
+        return 0
+
+
 def hours_to_reset():
     now = utc_now()
     secs = 86400 - (now.hour * 3600 + now.minute * 60 + now.second)
@@ -292,7 +304,7 @@ class Cloud:
                 raise CloudError("That invite code isn't right (or it has been used up). Ask whoever invited you.", 403)
             used_code = True
         try:
-            au = self.sb.admin_create(email, password, {"username": name if kind == "username" else ""})
+            au = self.sb.admin_create(email, password, {"username": name if kind == "username" else "", "invite_code": code if used_code else ""})
         except CloudError as e:
             if used_code:
                 self.sb.rpc("return_invite", {"p_code": code})
@@ -311,6 +323,10 @@ class Cloud:
         if not code or not self.sb.rpc("use_invite", {"p_code": code}):
             raise CloudError("That invite code isn't right (or it has been used up).", 403)
         self.sb.update("profiles", "id=" + eq(user["id"]), {"approved": True})
+        try:
+            self.sb.admin_update(user["id"], {"user_metadata": {"invite_code": code}})
+        except CloudError:
+            pass
         self.forget(user["id"])
 
     def forgot(self, email):
@@ -369,32 +385,74 @@ class Cloud:
 
     # ---------- admin ----------
     def overview(self):
+        from datetime import timedelta
         users = self.sb.admin_list()
         profiles = {p["id"]: p for p in self.sb.select("profiles", "select=*")}
-        day = utc_now().date().isoformat()
-        usage = {u["user_id"]: u["count"] for u in self.sb.select("usage", "day=%s&select=user_id,count" % eq(day))}
-        projects = {}
-        for row in self.sb.select("projects", "select=owner"):
-            projects[row["owner"]] = projects.get(row["owner"], 0) + 1
+        today = utc_now().date()
+        days = [(today - timedelta(days=i)).isoformat() for i in range(13, -1, -1)]
+        week = set(days[-7:])
+        per_day = {d: 0 for d in days}
+        u_today, u_week, u_all, active_days = {}, {}, {}, {}
+        for r in self.sb.select("usage", "select=user_id,day,count"):
+            uid, d, n = r["user_id"], str(r["day"])[:10], int(r["count"] or 0)
+            u_all[uid] = u_all.get(uid, 0) + n
+            if n:
+                active_days.setdefault(uid, set()).add(d)
+            if d in per_day:
+                per_day[d] += n
+            if d in week:
+                u_week[uid] = u_week.get(uid, 0) + n
+            if d == days[-1]:
+                u_today[uid] = n
+        sites = {}
+        totals = {"sites": 0, "words": 0, "questions": 0}
+        for row in self.sb.select("projects", "select=owner,id,title,meta,updated_at&order=updated_at.desc"):
+            m = row.get("meta") or {}
+            c = m.get("counts") or {}
+            totals["sites"] += 1
+            totals["words"] += int(c.get("vocab") or 0)
+            totals["questions"] += int(c.get("questions") or 0)
+            sites.setdefault(row["owner"], []).append({
+                "title": row.get("title") or "Untitled", "icon": m.get("icon") or "📘", "subject": m.get("subject") or "",
+                "topic": m.get("topic") or "", "counts": c, "updated": row.get("updated_at", "")})
         out = []
         for au in users:
             email = (au.get("email") or "").lower()
             is_username = email.endswith("@" + self.email_domain)
             p = profiles.get(au["id"], {})
+            meta = au.get("user_metadata") or {}
             name = p.get("username") or (email.split("@")[0][2:] if is_username else email)
             provider = (au.get("app_metadata") or {}).get("provider", "email")
+            uid = au["id"]
+            last_ai = max(active_days.get(uid, {""}))
             out.append({
-                "id": au["id"], "name": name, "email": "" if is_username else email,
+                "id": uid, "name": name, "email": "" if is_username else email,
                 "kind": "username" if is_username else ("google" if provider == "google" else "email"),
                 "admin": name.lower() in self.admins or email in self.admins,
                 "approved": bool(p.get("approved")), "disabled": bool(p.get("disabled")),
-                "today": usage.get(au["id"], 0), "projects": projects.get(au["id"], 0),
+                "today": u_today.get(uid, 0), "week": u_week.get(uid, 0), "allTime": u_all.get(uid, 0),
+                "daysActive": len(active_days.get(uid, ())), "lastAi": last_ai,
+                "projects": len(sites.get(uid, [])), "sites": sites.get(uid, [])[:30],
+                "code": meta.get("invite_code") or "",
                 "created": au.get("created_at", ""), "lastSeen": au.get("last_sign_in_at", ""),
             })
         out.sort(key=lambda u: u["created"], reverse=True)
         invites = self.sb.select("invites", "select=*&order=created_at.desc")
-        return {"users": out, "invites": invites, "todayTotal": sum(usage.values()), "dailyLimit": self.daily_limit,
-                "totalLimit": self.total_limit, "inviteRequired": self.invite_required}
+        joined = {}
+        for u in out:
+            if u["code"]:
+                joined[u["code"]] = joined.get(u["code"], 0) + 1
+        for i in invites:
+            i["joined"] = joined.get(i["code"], 0)
+        week_ago = (utc_now() - timedelta(days=7)).isoformat()
+        return {
+            "users": out, "invites": invites, "todayTotal": per_day[days[-1]], "dailyLimit": self.daily_limit,
+            "totalLimit": self.total_limit, "inviteRequired": self.invite_required,
+            "daily": [{"day": d, "count": per_day[d]} for d in days],
+            "weekTotal": sum(per_day[d] for d in days[-7:]), "allTimeTotal": sum(u_all.values()),
+            "activeToday": sum(1 for v in u_today.values() if v), "activeWeek": sum(1 for v in u_week.values() if v),
+            "newThisWeek": sum(1 for u in out if u["created"] >= week_ago), "totals": totals,
+        }
 
     def add_invite(self, code, uses, note):
         code = re.sub(r"[^A-Z0-9-]", "", (code or "").upper())[:24] or ("SC-" + secrets.token_hex(3).upper())
@@ -454,7 +512,7 @@ class CloudStore:
         out = []
         for r in rows:
             m = dict(r.get("meta") or {}, id=r["id"])
-            m["updated"] = int(datetime.fromisoformat(r["updated_at"].replace("Z", "+00:00")).timestamp() * 1000)
+            m["updated"] = ts_ms(r["updated_at"])
             out.append(m)
         return out
 
