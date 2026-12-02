@@ -5,6 +5,7 @@ services:
     name: studycraft
     runtime: python
     plan: free
+    rootDir: StudyCraft-upload
     buildCommand: echo "Nothing to install - StudyCraft only uses Python's standard library"
     startCommand: python3 server.py --host=0.0.0.0
     healthCheckPath: /healthz
