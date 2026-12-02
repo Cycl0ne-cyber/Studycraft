@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StudyCraft</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%236d5efc'/%3E%3Cstop offset='1' stop-color='%23c04df9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='18' fill='url(%23g)'/%3E%3Cpath d='M14 21c7-3 13-3 18 1 5-4 11-4 18-1v24c-7-3-13-3-18 1-5-4-11-4-18-1z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<!-- ================= SIGN IN (online mode only) ================= -->
+<div id="gate" class="screen" hidden>
+  <div class="gate-wrap">
+    <a class="logo big-logo" href="#" aria-label="StudyCraft">
+      <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M14 21c7-3 13-3 18 1 5-4 11-4 18-1v24c-7-3-13-3-18 1-5-4-11-4-18-1z" fill="#fff"/></svg></span>
+      StudyCraft
+    </a>
+    <div class="gate-card" id="gateCard"></div>
+    <p class="home-foot">Turn your notes into a study website with AI.</p>
+  </div>
+</div>
+
+<!-- ================= ADMIN (online mode only) ================= -->
+<div id="admin" class="screen" hidden>
+  <header class="bar ws-bar">
+    <button class="icon-btn" id="adminBack" aria-label="Back to StudyCraft">←</button>
+    <strong class="admin-title">Admin</strong>
+    <span class="spacer"></span>
+    <button class="btn small" id="adminRefresh">↻ Refresh</button>
+  </header>
+  <main class="admin-main" id="adminMain"></main>
+</div>
+
+<!-- ================= HOME ================= -->
+<div id="home" class="screen">
+  <header class="bar">
+    <a class="logo" href="#" aria-label="StudyCraft">
+      <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M14 21c7-3 13-3 18 1 5-4 11-4 18-1v24c-7-3-13-3-18 1-5-4-11-4-18-1z" fill="#fff"/><path d="M32 22v24" stroke="rgba(0,0,0,.18)" stroke-width="2.5"/></svg></span>
+      StudyCraft
+    </a>
+    <span class="ai-pill" data-ai-pill>Connecting…</span>
+    <div class="user-menu" data-user-menu hidden></div>
+  </header>
+
+  <div class="key-banner" data-key-banner hidden></div>
+
+  <main class="home-main">
+    <section class="home-hero">
+      <p class="kicker">✨ AI study-site builder</p>
+      <h1>What are we <span class="grad">studying</span> today?</h1>
+      <p class="sub">Describe it and drop in photos of your notes. You'll get a study website with flashcards, quizzes and games in seconds, then chat to make it perfect.</p>
+    </section>
+
+    <form class="composer big" id="homeComposer" autocomplete="off">
+      <div class="drop-hint" aria-hidden="true">Drop photos or PDFs to add them</div>
+      <div class="attach-row" data-attach-row></div>
+      <textarea id="homeText" rows="3" placeholder="e.g. I have a Year 9 biology test on photosynthesis next week. Make flashcards for the key words, a quiz from my worksheet, and a matching game. Dark and purple please!" aria-label="Describe your study site"></textarea>
+      <div class="composer-bar">
+        <label class="tool-btn" title="Add photos or PDFs">
+          <input type="file" accept="image/*,.heic,.heif,application/pdf" multiple hidden data-file-input>
+          📎 <span>Add photos</span>
+        </label>
+        <div class="seg small" id="audienceSeg" role="radiogroup" aria-label="Who is it for">
+          <button type="button" data-v="student" role="radio">🎒 Student</button>
+          <button type="button" data-v="teacher" role="radio">🍎 Teacher</button>
+        </div>
+        <span class="spacer"></span>
+        <button class="btn primary" type="submit" id="createBtn">Create <span aria-hidden="true">✨</span></button>
+      </div>
+    </form>
+    <div class="examples" id="examples" aria-label="Examples"></div>
+
+    <section class="projects" id="projectsSection" hidden>
+      <div class="projects-head">
+        <h2>Your study sites</h2>
+        <span class="muted" id="projectCount"></span>
+      </div>
+      <div class="project-grid" id="projectGrid"></div>
+    </section>
+    <p class="home-foot">Runs on your Mac. Your Gemini key never leaves it. Finished sites work offline.</p>
+  </main>
+</div>
+
+<!-- ================= WORKSPACE ================= -->
+<div id="workspace" class="screen" hidden>
+  <header class="bar ws-bar">
+    <button class="icon-btn" id="backHome" title="All study sites" aria-label="Back to all study sites">←</button>
+    <span class="ws-icon" id="wsIcon">📘</span>
+    <input class="title-input" id="wsTitle" aria-label="Study site name" spellcheck="false">
+    <span class="save-state" id="saveState"></span>
+    <span class="spacer"></span>
+    <span class="ai-pill" data-ai-pill>Connecting…</span>
+    <button class="btn primary" id="downloadBtn" disabled>⬇ <span>Download</span></button>
+    <div class="user-menu" data-user-menu hidden></div>
+  </header>
+
+  <nav class="mobile-tabs" id="mobileTabs" aria-label="Panels">
+    <button data-panel="chat" class="on">💬 Chat</button>
+    <button data-panel="preview">👁 Preview</button>
+    <button data-panel="content">📝 Content</button>
+    <button data-panel="design">🎨 Design</button>
+  </nav>
+
+  <div class="ws-grid" id="wsGrid" data-show="chat">
+    <!-- LEFT: chat / design -->
+    <section class="left-col">
+      <div class="col-tabs">
+        <button data-left="chat" class="on">💬 Chat</button>
+        <button data-left="design">🎨 Design</button>
+      </div>
+
+      <div class="panel chat-panel" data-panel-id="chat">
+        <div class="chat-log" id="chatLog" aria-live="polite"></div>
+        <div class="chips suggest" id="suggestChips"></div>
+        <form class="composer" id="chatComposer" autocomplete="off">
+          <div class="drop-hint" aria-hidden="true">Drop photos to add them</div>
+          <div class="attach-row" data-attach-row></div>
+          <textarea id="chatText" rows="1" placeholder="Ask anything, or ask for a change…" aria-label="Message"></textarea>
+          <div class="composer-bar">
+            <label class="tool-btn" title="Add photos or PDFs">
+              <input type="file" accept="image/*,.heic,.heif,application/pdf" multiple hidden data-file-input>
+              📎
+            </label>
+            <span class="hint muted" id="chatHint">Enter to send · Shift+Enter for a new line</span>
+            <span class="spacer"></span>
+            <button class="btn primary round" type="submit" id="sendBtn" aria-label="Send">↑</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="panel design-panel" data-panel-id="design" hidden>
+        <div class="design-scroll" id="designPanel"></div>
+      </div>
+    </section>
+
+    <!-- RIGHT: preview / content -->
+    <section class="right-col">
+      <div class="col-tabs right">
+        <button data-right="preview" class="on">👁 Preview</button>
+        <button data-right="content">📝 Content <span class="tab-badge" id="unsureBadge" hidden></span></button>
+        <span class="spacer"></span>
+        <div class="seg small" id="deviceSeg" aria-label="Preview size">
+          <button data-device="desktop" class="on" title="Computer" aria-label="Computer size">🖥️</button>
+          <button data-device="tablet" title="Tablet" aria-label="Tablet size">▭</button>
+          <button data-device="phone" title="Phone" aria-label="Phone size">📱</button>
+        </div>
+        <button class="icon-btn" id="reloadPreview" title="Restart preview" aria-label="Restart preview">↻</button>
+        <button class="icon-btn" id="fullBtn" title="Full screen" aria-label="Full screen preview">⛶</button>
+      </div>
+
+      <div class="panel preview-panel" data-panel-id="preview">
+        <div class="error-strip" id="errorStrip" hidden>
+          <span>⚠️ <strong>Something in the site hit an error:</strong> <span id="errorText"></span></span>
+          <button class="btn small" id="fixBtn">Ask AI to fix it</button>
+        </div>
+        <div class="stage" id="stage">
+          <div class="frame-holder" id="frameHolder"></div>
+          <div class="stage-empty" id="stageEmpty">
+            <div class="orbit"><span></span><span></span><span></span></div>
+            <strong id="stageTitle">Building your study site…</strong>
+            <p class="muted" id="stageSub">Reading your request</p>
+          </div>
+          <button class="btn small exit-full" id="exitFull" hidden>✕ Exit full screen</button>
+        </div>
+      </div>
+
+      <div class="panel content-panel" data-panel-id="content" hidden>
+        <div class="content-scroll" id="contentPanel"></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

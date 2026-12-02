@@ -1,0 +1,33 @@
+# Render "Blueprint": tells Render how to run StudyCraft online (free plan).
+# In Render: New > Blueprint > pick this repository. It will ask for the secret values marked sync: false.
+services:
+  - type: web
+    name: studycraft
+    runtime: python
+    plan: free
+    buildCommand: echo "Nothing to install - StudyCraft only uses Python's standard library"
+    startCommand: python3 server.py --host=0.0.0.0
+    healthCheckPath: /healthz
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
+      - key: ADMINS
+        sync: false
+      - key: PUBLIC_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DAILY_LIMIT
+        value: "10"
+      - key: DAILY_TOTAL_LIMIT
+        value: "300"
+      - key: INVITE_REQUIRED
+        value: "yes"
+      - key: GOOGLE_SIGNIN
+        value: "off"
